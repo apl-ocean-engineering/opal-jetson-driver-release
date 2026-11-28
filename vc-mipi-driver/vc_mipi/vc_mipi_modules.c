@@ -31,13 +31,9 @@
 
 int vc_mod_is_color_sensor(struct vc_desc *desc)
 {
-        if (desc) {
-                __u32 len = strnlen(desc->sen_type, 16);
-                if (len > 0 && len < 17) {
-                        return *(desc->sen_type + len - 1) == 'C';
-                }
-        }
-        return 0;
+        size_t len = strnlen((const char *)desc->sen_type, sizeof(desc->sen_type));
+
+        return len > 0 && desc->sen_type[len - 1] == 'C';
 }
 
 static void vc_init_ctrl(struct vc_ctrl *ctrl, struct vc_desc* desc)
@@ -85,10 +81,10 @@ static void vc_init_ctrl_imx183_base(struct vc_ctrl *ctrl, struct vc_desc* desc)
         ctrl->csr.sen.hmax              = (vc_csr4) { .l = 0x7002, .m = 0x7003, .h = 0x0000, .u = 0x0000 };
 
         ctrl->flags                     = FLAG_EXPOSURE_SONY;
-        ctrl->flags                    |= FLAG_INCREASE_FRAME_RATE;
         ctrl->flags                    |= FLAG_IO_ENABLED;
         ctrl->flags                    |= FLAG_TRIGGER_EXTERNAL | FLAG_TRIGGER_SELF |
                                           FLAG_TRIGGER_SINGLE | FLAG_TRIGGER_SYNC;
+        ctrl->flags                    |= FLAG_RESET_TRIGMODE_ALWAYS;
 }
 
 static void vc_init_ctrl_imx252_base(struct vc_ctrl *ctrl, struct vc_desc* desc)
@@ -138,6 +134,7 @@ static void vc_init_ctrl_imx296_base(struct vc_ctrl *ctrl, struct vc_desc* desc)
         ctrl->flags                    |= FLAG_INCREASE_FRAME_RATE;
         ctrl->flags                    |= FLAG_IO_ENABLED;
         ctrl->flags                    |= FLAG_TRIGGER_EXTERNAL | FLAG_TRIGGER_PULSEWIDTH | FLAG_TRIGGER_SELF_V2;
+        ctrl->flags                    |= FLAG_RESET_TRIGMODE_ALWAYS;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -165,6 +162,8 @@ static void vc_init_ctrl_imx178(struct vc_ctrl *ctrl, struct vc_desc* desc)
         MODE( 5, 4, FORMAT_RAW10, 0,     600,    9,  0x1ffff,  2126, 1023,   50,   2698560)
         MODE( 6, 4, FORMAT_RAW12, 0,     680,    9,  0x1ffff,  2126, 1023,  200,   2698560)
         MODE( 7, 4, FORMAT_RAW14, 0,    1156,    9,  0x1ffff,  2126, 4095,  800,   2698560)
+
+        ctrl->flags                    |= FLAG_INCREASE_FRAME_RATE;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -190,6 +189,8 @@ static void vc_init_ctrl_imx183(struct vc_ctrl *ctrl, struct vc_desc* desc)
         MODE( 3, 4, FORMAT_RAW08, 0,     720,    5,  0x1ffff,  3728,  255,   50,   3599997)
         MODE( 4, 4, FORMAT_RAW10, 0,     720,    5,  0x1ffff,  3728,  255,   50,   3599997)
         MODE( 5, 4, FORMAT_RAW12, 0,     862,    5,  0x1ffff,  3728,  255,   50,   3599997)
+
+        ctrl->flags                    |= FLAG_INCREASE_FRAME_RATE;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -241,6 +242,8 @@ static void vc_init_ctrl_imx250(struct vc_ctrl *ctrl, struct vc_desc* desc)
         MODE( 3, 4, FORMAT_RAW08, 0,     350,   10,  0xfffff,  2094,  255,   15,   1580040)
         MODE( 4, 4, FORMAT_RAW10, 0,     430,   10,  0xfffff,  2094, 1023,   60,   1580040)
         MODE( 5, 4, FORMAT_RAW12, 0,     510,   10,  0xfffff,  2094, 4095,  240,   1580040)
+
+        ctrl->flags                    |= FLAG_RESET_TRIGMODE_ALWAYS;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -262,6 +265,8 @@ static void vc_init_ctrl_imx252(struct vc_ctrl *ctrl, struct vc_desc* desc)
         MODE( 3, 4, FORMAT_RAW08, 0,     310,   10,  0xfffff,  1582,  255,   15,   1063754)
         MODE( 4, 4, FORMAT_RAW10, 0,     380,   10,  0xfffff,  1582, 1023,   60,   1063754)
         MODE( 5, 4, FORMAT_RAW12, 0,     444,   10,  0xfffff,  1582, 4095,  240,   1063754)
+
+        ctrl->flags                    |= FLAG_TRIGGER_OVERLAP;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -280,6 +285,8 @@ static void vc_init_ctrl_imx264(struct vc_ctrl *ctrl, struct vc_desc* desc)
         MODE( 0, 2, FORMAT_RAW08, 0,     996,   10,  0xfffff,  2100,  255,   15,   1580040)
         MODE( 1, 2, FORMAT_RAW10, 0,     996,   10,  0xfffff,  2100, 1023,   60,   1580040)
         MODE( 2, 2, FORMAT_RAW12, 0,     996,   10,  0xfffff,  2100, 4095,  240,   1580040)
+
+        ctrl->flags                    |= FLAG_RESET_TRIGMODE_ALWAYS;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -298,6 +305,8 @@ static void vc_init_ctrl_imx265(struct vc_ctrl *ctrl, struct vc_desc* desc)
         MODE( 0, 2, FORMAT_RAW08, 0,     846,   10,  0xfffff,  1587,  255,  255,   1580040)
         MODE( 1, 2, FORMAT_RAW10, 0,     846,   10,  0xfffff,  1587, 1023, 1023,   1580040)
         MODE( 2, 2, FORMAT_RAW12, 0,     846,   10,  0xfffff,  1587, 4095, 4095,   1580040)
+
+        ctrl->flags                    |= FLAG_RESET_TRIGMODE_ALWAYS;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -319,6 +328,22 @@ static void vc_init_ctrl_imx273(struct vc_ctrl *ctrl, struct vc_desc* desc)
         MODE( 3, 4, FORMAT_RAW08, 0,     238,   15,  0xfffff,  1130,  255,   15,    519230)
         MODE( 4, 4, FORMAT_RAW10, 0,     290,   15,  0xfffff,  1130, 1032,   60,    519230)
         MODE( 5, 4, FORMAT_RAW12, 0,     396,   15,  0xfffff,  1130, 4095,  240,    519230)
+
+        // binning
+        MODE( 6, 2, FORMAT_RAW08, 1,     336,   15,  0xfffff,   586,  255,   15,    519230)
+        MODE( 7, 2, FORMAT_RAW10, 1,     420,   15,  0xfffff,   586, 1023,   60,    519230)
+        MODE( 8, 2, FORMAT_RAW12, 1,     480,   15,  0xfffff,   586, 4095,  240,    519230)
+        MODE( 9, 4, FORMAT_RAW08, 1,     218,   15,  0xfffff,   586,  255,   15,    519230)
+        MODE(10, 4, FORMAT_RAW10, 1,     250,   15,  0xfffff,   586, 1032,   60,    519230)
+        MODE(11, 4, FORMAT_RAW12, 1,     396,   15,  0xfffff,   586, 4095,  240,    519230)
+
+        BINNING(ctrl->binnings[0], 0, 0)
+        BINNING(ctrl->binnings[1], 2, 2)
+        
+        ctrl->max_binning_modes_used = 1;
+
+        ctrl->flags                    |= FLAG_USE_BINNING_INDEX;
+        ctrl->flags                    |= FLAG_RESET_TRIGMODE_ALWAYS;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -352,7 +377,19 @@ static void vc_init_ctrl_imx296(struct vc_ctrl *ctrl, struct vc_desc* desc)
         FRAME(0, 0, 1440, 1080)
         //all read out         binning  hmax  vmax      vmax   vmax  blkl  blkl  retrigger
         //                      mode           min       max    def   max   def
-        MODE( 0, 1, FORMAT_RAW10, 0,    1100,    5,  0xfffff,  1110, 1023,   60,    883008)
+        MODE( 0, 1, FORMAT_RAW10, 0,   0x44c,    5,  0xfffff, 0x45e, 1023,   60,    883008)
+
+        // binning
+        // NOTE: Since the data sheet values of hmax (0x42e) and vmax (0x23e) does not lead 
+        // to correct exposure time and frame rate, the values are optimized.
+        MODE( 1, 1, FORMAT_RAW10, 1,   0x44c,    5,  0xfffff, 0x22f, 1023,   60,    883008)
+
+        BINNING(ctrl->binnings[0], 0, 0)
+        BINNING(ctrl->binnings[1], 2, 2)
+        
+        ctrl->max_binning_modes_used = 1;
+
+        ctrl->flags                    |= FLAG_USE_BINNING_INDEX;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -368,7 +405,7 @@ static void vc_init_ctrl_imx297(struct vc_ctrl *ctrl, struct vc_desc* desc)
         FRAME(0, 0, 704, 540) // 720 isn't divisible by 32
         //all read out         binning  hmax  vmax      vmax   vmax  blkl  blkl  retrigger
         //                      mode           min       max    def   max   def
-        MODE( 0, 1, FORMAT_RAW10, 0,     550,    5,  0xfffff,  1110,  511,   60,    883008)
+        MODE( 0, 1, FORMAT_RAW10, 0,   0x42e,    5,  0xfffff, 0x23e,  511,   60,    883008)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -418,10 +455,10 @@ static void vc_init_ctrl_imx335(struct vc_ctrl *ctrl, struct vc_desc* desc)
         FRAME(7, 52, 2592, 1944)
         //all read out         binning  hmax  vmax      vmax   vmax  blkl  blkl  retrigger
         //                      mode           min       max    def   max   def
-        MODE( 0, 2, FORMAT_RAW10, 0,   0x113,    9,  0xfffff,  4500, 1023,   50,         0)
+        MODE( 0, 2, FORMAT_RAW10, 0,   0x226,    9,  0xfffff,  4500, 1023,   50,         0)
         MODE( 1, 2, FORMAT_RAW12, 0,   0x226,    9,  0xfffff,  4500, 1023,   50,         0)
         MODE( 2, 4, FORMAT_RAW10, 0,   0x113,    9,  0xfffff,  4500, 1023,   50,         0)
-        MODE( 3, 4, FORMAT_RAW12, 0,   0x226,    9,  0xfffff,  4500, 1023,   50,         0)
+        MODE( 3, 4, FORMAT_RAW12, 0,   0x113,    9,  0xfffff,  4500, 1023,   50,         0)
 
         ctrl->flags                    |= FLAG_EXPOSURE_SONY;
         ctrl->flags                    |= FLAG_INCREASE_FRAME_RATE;
@@ -448,6 +485,8 @@ static void vc_init_ctrl_imx392(struct vc_ctrl *ctrl, struct vc_desc* desc)
         MODE( 3, 4, FORMAT_RAW08, 0,     294,   10,  0xfffff,  1252,  255,   15,   1063754)
         MODE( 4, 4, FORMAT_RAW10, 0,     355,   10,  0xfffff,  1252, 1023,   60,   1063754)
         MODE( 5, 4, FORMAT_RAW12, 0,     441,   10,  0xfffff,  1252, 4095,  240,   1063754)
+
+        ctrl->flags                    |= FLAG_RESET_TRIGMODE_ALWAYS;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -483,6 +522,17 @@ static void vc_init_ctrl_imx412(struct vc_ctrl *ctrl, struct vc_desc* desc)
         //                      mode           min       max     def   max   def
         MODE( 0, 2, FORMAT_RAW10, 0,     436,   10,   0xffff, 0x0c14, 1023,   40,         0)
         MODE( 1, 4, FORMAT_RAW10, 0,     218,   10,   0xffff, 0x0c14, 1023,   40,         0)
+
+        MODE( 2, 2, FORMAT_RAW10, 1,     436,   10,   0xffff, 0x0624, 1023,   40,         0)
+        MODE( 3, 4, FORMAT_RAW10, 1,     218,   10,   0xffff, 0x0624, 1023,   40,         0)
+        MODE( 4, 2, FORMAT_RAW10, 2,     436,   10,   0xffff, 0x0624, 1023,   40,         0)
+        MODE( 5, 4, FORMAT_RAW10, 2,     218,   10,   0xffff, 0x0624, 1023,   40,         0)
+        MODE( 6, 2, FORMAT_RAW10, 3,     436,   10,   0xffff, 0x0624, 1023,   40,         0)
+        MODE( 7, 4, FORMAT_RAW10, 3,     218,   10,   0xffff, 0x0624, 1023,   40,         0)
+        MODE( 8, 2, FORMAT_RAW10, 4,     436,   10,   0xffff, 0x0624, 1023,   40,         0)
+        MODE( 9, 4, FORMAT_RAW10, 4,     218,   10,   0xffff, 0x0624, 1023,   40,         0)
+        MODE(10, 2, FORMAT_RAW10, 5,     436,   10,   0xffff, 0x0624, 1023,   40,         0)
+        MODE(11, 4, FORMAT_RAW10, 5,     218,   10,   0xffff, 0x0624, 1023,   40,         0)
 
         ctrl->clk_ext_trigger           = 27000000;
         ctrl->clk_pixel                 = 27000000;
@@ -528,11 +578,13 @@ static void vc_init_ctrl_imx412(struct vc_ctrl *ctrl, struct vc_desc* desc)
 
         ctrl->max_binning_modes_used = 5;
 
-        ctrl->flags                     = FLAG_RESET_ALWAYS;
+        ctrl->flags                     = FLAG_RESET_STREAMMODE_ALWAYS;
+        ctrl->flags                    |= FLAG_RESET_TRIGMODE_ALWAYS;
         ctrl->flags                    |= FLAG_EXPOSURE_NORMAL;
         ctrl->flags                    |= FLAG_INCREASE_FRAME_RATE;
         ctrl->flags                    |= FLAG_IO_ENABLED;
         ctrl->flags                    |= FLAG_TRIGGER_SLAVE;
+        ctrl->flags                    |= FLAG_USE_BINNING_INDEX;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -581,6 +633,40 @@ static void vc_init_ctrl_imx462(struct vc_ctrl *ctrl, struct vc_desc *desc)
         //                      mode           min       max    def   max   def
         MODE( 0, 2, FORMAT_RAW10, 0,    1100,    1,  0x3ffff, 0x465,  511,   60,         0)
         MODE( 1, 4, FORMAT_RAW10, 0,     550,    1,  0x3ffff, 0x465,  511,   60,         0)
+}
+
+// ------------------------------------------------------------------------------------------------
+//  Settings for IMX540 (Rev.01)
+//  24.55 MegaPixel Pregius S
+
+static void vc_init_ctrl_imx540(struct vc_ctrl *ctrl, struct vc_desc *desc)
+{
+        INIT_MESSAGE("IMX540")
+
+        ctrl->gain                      = (vc_control) { .min =   0, .max =       480, .def =      0 };
+
+        ctrl->csr.sen.vmax              = (vc_csr4) { .l = 0x02d4, .m = 0x02d5, .h = 0x02d6, .u = 0x0000 };
+        ctrl->csr.sen.blacklevel        = (vc_csr2) { .l = 0x07b4, .m = 0x07b5 };
+
+        FRAME(8, 0, 5312, 4600)
+
+        //all read out         binning  hmax  vmax      vmax   vmax  blkl  blkl  retrigger
+        //                      mode           min       max    def   max   def
+        MODE( 0, 2, FORMAT_RAW08, 0,    1120,    8, 0xffffff, 4708,   255,  15,    0)
+        MODE( 1, 2, FORMAT_RAW10, 0,    1388,    8, 0xffffff, 4706,  1023,  60,    0)
+        MODE( 2, 2, FORMAT_RAW12, 0,    1648,    6, 0xffffff, 4704,  4095, 240,    0)
+        MODE( 3, 4, FORMAT_RAW08, 0,     716,   10, 0xffffff, 4714,   255,  15,    0)
+        MODE( 4, 4, FORMAT_RAW10, 0,     892,   10, 0xffffff, 4714,  1023,  60,    0)
+        MODE( 5, 4, FORMAT_RAW12, 0,    1067,    8, 0xffffff, 4708,  4095, 240,    0)
+
+        ctrl->flags                     = FLAG_EXPOSURE_SONY;
+        ctrl->flags                    |= FLAG_RESET_TRIGMODE_ALWAYS;
+        ctrl->flags                    |= FLAG_INCREASE_FRAME_RATE;
+        ctrl->flags                    |= FLAG_TRIGGER_EXTERNAL;
+        ctrl->flags                    |= FLAG_IO_ENABLED;
+        ctrl->flags                    |= FLAG_TRIGGER_PULSEWIDTH;
+        ctrl->flags                    |= FLAG_TRIGGER_SELF;
+        ctrl->flags                    |= FLAG_TRIGGER_SINGLE;
 }
 
 #define IMX56X_HV_MODE                  0x303c
@@ -656,6 +742,7 @@ static void vc_init_ctrl_imx565(struct vc_ctrl *ctrl, struct vc_desc *desc)
         ctrl->max_binning_modes_used = 1;
 
         ctrl->flags                     = FLAG_EXPOSURE_SONY;
+        ctrl->flags                    |= FLAG_RESET_TRIGMODE_ALWAYS;
         ctrl->flags                    |= FLAG_PREGIUS_S;
         ctrl->flags                    |= FLAG_INCREASE_FRAME_RATE;
         ctrl->flags                    |= FLAG_TRIGGER_EXTERNAL;
@@ -723,6 +810,7 @@ static void vc_init_ctrl_imx566(struct vc_ctrl *ctrl, struct vc_desc* desc)
         ctrl->max_binning_modes_used = 1;
 
         ctrl->flags                     = FLAG_EXPOSURE_SONY;
+        ctrl->flags                    |= FLAG_RESET_TRIGMODE_ALWAYS;
         ctrl->flags                    |= FLAG_PREGIUS_S;
         ctrl->flags                    |= FLAG_INCREASE_FRAME_RATE;
         ctrl->flags                    |= FLAG_IO_ENABLED;
@@ -788,6 +876,7 @@ static void vc_init_ctrl_imx567(struct vc_ctrl *ctrl, struct vc_desc* desc)
         ctrl->max_binning_modes_used = 1;
 
         ctrl->flags                     = FLAG_EXPOSURE_SONY;
+        ctrl->flags                    |= FLAG_RESET_TRIGMODE_ALWAYS;
         ctrl->flags                    |= FLAG_PREGIUS_S;
         ctrl->flags                    |= FLAG_INCREASE_FRAME_RATE;
         ctrl->flags                    |= FLAG_IO_ENABLED;
@@ -852,12 +941,39 @@ static void vc_init_ctrl_imx568(struct vc_ctrl *ctrl, struct vc_desc* desc)
         ctrl->max_binning_modes_used = 1;
 
         ctrl->flags                     = FLAG_EXPOSURE_SONY;
+        ctrl->flags                    |= FLAG_RESET_TRIGMODE_ALWAYS;
         ctrl->flags                    |= FLAG_PREGIUS_S;
         ctrl->flags                    |= FLAG_INCREASE_FRAME_RATE;
         ctrl->flags                    |= FLAG_IO_ENABLED;
         ctrl->flags                    |= FLAG_TRIGGER_EXTERNAL | FLAG_TRIGGER_PULSEWIDTH |
                                           FLAG_TRIGGER_SELF | FLAG_TRIGGER_SINGLE;
         ctrl->flags                    |= FLAG_USE_BINNING_INDEX;
+}
+
+// ------------------------------------------------------------------------------------------------
+//  Settings for IMX585 (Rev.03)
+//  8.3 MegaPixel Starvis 2
+
+static void vc_init_ctrl_imx585(struct vc_ctrl *ctrl, struct vc_desc* desc)
+{
+        INIT_MESSAGE("IMX585")
+
+        ctrl->csr.sen.blacklevel        = (vc_csr2) { .l = 0x30dc, .m = 0x30dd };
+        ctrl->csr.sen.hmax              = (vc_csr4) { .l = 0x302c, .m = 0x302d, .h = 0x0000, .u = 0x0000 };
+        ctrl->csr.sen.vmax              = (vc_csr4) { .l = 0x3028, .m = 0x3029, .h = 0x302a, .u = 0x0000 };
+        ctrl->csr.sen.mode_standby      = 0x01;
+        ctrl->csr.sen.mode_operating    = 0x00;
+        ctrl->flags                     = FLAG_EXPOSURE_SONY;
+        ctrl->flags                    |= FLAG_INCREASE_FRAME_RATE;
+        ctrl->flags                    |= FLAG_IO_ENABLED;
+
+        FRAME(0, 0, 3840, 2160)
+        // All read out      binning    hmax  vmax      vmax     vmax    blkl    blkl  retrigger
+        //                      mode           min       max      def     max     def
+        MODE( 0, 2, FORMAT_RAW10, 0,    1100,    8,  0x1ffff,  0x08ca,  0x3ff,   0x32,         0)
+        MODE( 1, 2, FORMAT_RAW12, 0,    1320,    8,  0x1ffff,  0x08ca,  0x3ff,   0x32,         0)
+        MODE( 2, 4, FORMAT_RAW10, 0,    550,     8,  0x1ffff,  0x08ca,  0x3ff,   0x32,         0)
+        MODE( 3, 4, FORMAT_RAW12, 0,    660,     8,  0x1ffff,  0x08ca,  0x3ff,   0x32,         0)
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -890,7 +1006,7 @@ static void vc_init_ctrl_imx900(struct vc_ctrl *ctrl, struct vc_desc* desc)
         MODE( 5, 4, FORMAT_RAW12, 0,     610,   99, 0xffffff, 1816,  4095, 240,    727542)
 
         ctrl->flags                     = FLAG_EXPOSURE_SONY;
-
+        ctrl->flags                    |= FLAG_RESET_TRIGMODE_ALWAYS;
         ctrl->flags                    |= FLAG_PREGIUS_S;
         ctrl->flags                    |= FLAG_INCREASE_FRAME_RATE;
         ctrl->flags                    |= FLAG_IO_ENABLED;
@@ -999,10 +1115,12 @@ int vc_mod_ctrl_init(struct vc_ctrl* ctrl, struct vc_desc* desc)
         case MOD_ID_IMX412: vc_init_ctrl_imx412(ctrl, desc); break;
         case MOD_ID_IMX415: vc_init_ctrl_imx415(ctrl, desc); break;
         case MOD_ID_IMX462: vc_init_ctrl_imx462(ctrl, desc); break;
+        case MOD_ID_IMX540: vc_init_ctrl_imx540(ctrl, desc); break;
         case MOD_ID_IMX565: vc_init_ctrl_imx565(ctrl, desc); break;
         case MOD_ID_IMX566: vc_init_ctrl_imx566(ctrl, desc); break;
         case MOD_ID_IMX567: vc_init_ctrl_imx567(ctrl, desc); break;
         case MOD_ID_IMX568: vc_init_ctrl_imx568(ctrl, desc); break;
+        case MOD_ID_IMX585: vc_init_ctrl_imx585(ctrl, desc); break;
         case MOD_ID_IMX900: vc_init_ctrl_imx900(ctrl, desc); break;
         case MOD_ID_OV7251: vc_init_ctrl_ov7251(ctrl, desc); break;
         case MOD_ID_OV9281: vc_init_ctrl_ov9281(ctrl, desc); break;
