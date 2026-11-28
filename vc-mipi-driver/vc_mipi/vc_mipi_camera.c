@@ -1,15 +1,34 @@
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/errno.h>
 #include <media/tegra-v4l2-camera.h>
 #include <media/mc_common.h>
 #include <media/tegracam_core.h>
-#include <media/media-entity.h>
 #include "vc_mipi_core.h"
 #include "vc_mipi_modules.h"
 
-#define VERSION "0.18.1"
+#define VERSION "0.20.0_3921"
 // #define VC_CTRL_VALUE
+
+//prototypes
+struct tegra_channel *get_tegra_channel(struct tegracam_device *tc_dev);
+void vc_update_image_size_from_mode(struct tegracam_device *tc_dev,  __u32 *left, __u32 *top, __u32 *width, __u32 *height);
+void vc_overwrite_image_size(struct tegracam_device *tc_dev, __u32 *width, __u32 *height, 
+        __u32 *tegra_width, __u32 *tegra_height, __u32 *tegra_line_length);
+void vc_update_tegra_image_size(struct tegracam_device *tc_dev, __u32 width, __u32 height, __u32 line_length);
+void vc_update_tegra_controls(struct tegracam_device *tc_dev);
+int vc_init_frmfmt(struct device *dev, struct vc_cam *cam);
+void vc_init_tegra_controls(struct tegracam_device *tc_dev);
+
+static inline struct media_pad *vc_remote_pad(const struct media_pad *pad)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
+        return media_pad_remote_pad_first(pad);
+#else
+        return media_entity_remote_pad(pad);
+#endif
+}
 
 static struct vc_cam *tegracam_to_cam(struct tegracam_device *tc_dev)
 {
@@ -52,7 +71,7 @@ struct tegra_channel *get_tegra_channel(struct tegracam_device *tc_dev)
                 return NULL;
         }
 
-        pad_csi = media_pad_remote_pad_first(&sd->entity.pads[0]);
+        pad_csi = vc_remote_pad(&sd->entity.pads[0]);
         if (NULL == pad_csi) {
                 vc_err(dev, "%s(): pad_csi is NULL!\n", __FUNCTION__);
                 return NULL;
@@ -64,7 +83,7 @@ struct tegra_channel *get_tegra_channel(struct tegracam_device *tc_dev)
                 return NULL;
         }
 
-        pad_vi = media_pad_remote_pad_first(&sd_csi->entity.pads[1]);
+        pad_vi = vc_remote_pad(&sd_csi->entity.pads[1]);
         if (NULL == pad_vi) {
                 vc_err(dev, "%s(): pad_vi is NULL!\n", __FUNCTION__);
                 return NULL;
@@ -95,7 +114,7 @@ void vc_update_image_size_from_mode(struct tegracam_device *tc_dev,  __u32 *left
         struct sensor_image_properties *image = NULL;
         struct tegra_channel *chan = NULL;
         int mode_idx = 0;
-        bool bypass_mode = false;
+        bool isp_active = false;
 
         chan = get_tegra_channel(tc_dev);
         if (NULL == chan) {
@@ -103,9 +122,9 @@ void vc_update_image_size_from_mode(struct tegracam_device *tc_dev,  __u32 *left
                 return;
         }
 
-        bypass_mode = chan->bypass;
+        isp_active = chan->bypass;
 
-        if (bypass_mode) {
+        if (isp_active) {
                 mode_idx = tc_dev->s_data->sensor_mode_id;
         }
 
@@ -134,7 +153,7 @@ void vc_update_image_size_from_mode(struct tegracam_device *tc_dev,  __u32 *left
                         return;
                 }
 
-                if (bypass_mode) {
+                if (isp_active) {
                         if (ctrl->dt_binning_modes[mode_idx].mode_set) {
                                 vc_notice(dev, "%s(): Using binning_mode=%d from device tree mode%u \n",
                                 __FUNCTION__, ctrl->dt_binning_modes[mode_idx].binning_mode, mode_idx);
@@ -144,7 +163,7 @@ void vc_update_image_size_from_mode(struct tegracam_device *tc_dev,  __u32 *left
         }
 }
 
-#if defined(VC_MIPI_JETSON_NANO) && defined(VC_MIPI_L4T_32_7_4)
+#if defined(VC_MIPI_JETSON_NANO) && (defined(VC_MIPI_L4T_32_7_4) || defined(VC_MIPI_L4T_32_7_5))
 int vc_set_channel_trigger_mode(struct tegracam_device *tc_dev, __u8 trigger_mode)
 {
         struct tegra_channel *chan = NULL;
@@ -401,7 +420,7 @@ static int vc_set_trigger_mode(struct tegracam_device *tc_dev, __s64 val)
         int ret = vc_mod_set_trigger_mode(cam, val);
         vc_update_tegra_controls(tc_dev);
 
-#if defined(VC_MIPI_JETSON_NANO) && defined(VC_MIPI_L4T_32_7_4)
+#if defined(VC_MIPI_JETSON_NANO) && (defined(VC_MIPI_L4T_32_7_4) || defined(VC_MIPI_L4T_32_7_5))
         ret = vc_set_channel_trigger_mode(tc_dev, (__u8)val);
 #endif
 
@@ -539,7 +558,11 @@ static int vc_start_streaming(struct tegracam_device *tc_dev)
         // ****************************************************************************************
         // NOTE: On some camera modules (e.g. IMX183, IMX273) the second and/or third image is 
         //       black if here isn't a sleep.
-        usleep_range(1000*sleepS, 1000*sleepS);
+        switch (cam->desc.mod_id) {
+                case MOD_ID_IMX183: usleep_range(1000*sleepS, 1000*sleepS); break;
+                case MOD_ID_IMX273: usleep_range(1000*sleepS, 1000*sleepS); break;
+                default: break;
+        }
 
         cam->state.former_binning_mode = cam->state.binning_mode;
         return ret;
@@ -556,11 +579,86 @@ static int vc_stop_streaming(struct tegracam_device *tc_dev)
         return ret;
 }
 
+static int vc_ready_to_stream(struct tegracam_device *tc_dev)
+{
+        struct vc_cam *cam = tegracam_to_cam(tc_dev);
+        struct device *dev = vc_core_get_sen_device(cam);
+        struct vc_ctrl *ctrl = &cam->ctrl;
+        struct i2c_client *client_sen = ctrl->client_sen;
+        struct camera_common_data *s_data = NULL;
+        struct tegra_channel *chan = get_tegra_channel(tc_dev);
+        struct sensor_mode_properties *mode = NULL;
+        struct sensor_image_properties *image = NULL;
+        int w_tmp = 0, h_tmp = 0, b_tmp = 0;
+        int mode_idx = 0;
+        bool isp_active = false;
+
+        int ret = 0;
+
+        s_data = to_camera_common_data(&client_sen->dev);
+        if (NULL == s_data) {
+                vc_err(dev, "%s(): s_data is NULL!\n", __FUNCTION__);
+                return -1;
+        }
+
+        if (NULL == chan) {
+                vc_err(dev, "%s(): chan is NULL!\n", __FUNCTION__);
+                return -1;
+        }
+        isp_active = chan->bypass;
+        if (isp_active) {
+                mode_idx = tc_dev->s_data->sensor_mode_id;
+        }
+
+        mode = tegracam_to_mode(tc_dev, mode_idx);
+        if (NULL == mode) {
+                vc_err(dev, "%s(): mode is NULL!\n", __FUNCTION__);
+                return -1;
+        }
+
+        image = &mode->image_properties;
+        if (NULL == image) {
+                vc_err(dev, "%s(): image is NULL!\n", __FUNCTION__);
+                return -1;
+        }
+
+        if (isp_active) {
+                if (ctrl->dt_binning_modes[s_data->sensor_mode_id].mode_set) {
+                        b_tmp = ctrl->dt_binning_modes[s_data->sensor_mode_id].binning_mode;
+                } else {
+                        b_tmp = cam->state.binning_mode;
+                }
+        } else {
+                b_tmp = cam->state.binning_mode;
+        }
+
+        if (0 < ctrl->binnings[b_tmp].h_factor) {
+                w_tmp = image->width * ctrl->binnings[b_tmp].h_factor;
+                if (cam->ctrl.frame.width < w_tmp) {
+                        vc_err(dev, "%s(): Could not start stream: width (%d x %d = %d) exceeds maximum width (%d) \n", __FUNCTION__, 
+                        image->width, ctrl->binnings[b_tmp].h_factor, w_tmp, cam->ctrl.frame.width);
+                        return -EINVAL;
+                }
+        }
+        if (0 < ctrl->binnings[b_tmp].v_factor) {
+                h_tmp = image->height * ctrl->binnings[b_tmp].v_factor;
+                if (cam->ctrl.frame.height < h_tmp) {
+                        vc_err(dev, "%s(): Could not start stream: height (%d x %d = %d) exceeds maximum height (%d) \n", __FUNCTION__, 
+                        image->height, ctrl->binnings[b_tmp].v_factor, h_tmp, cam->ctrl.frame.height);
+                        return -EINVAL;
+                }
+        }
+
+        return ret;
+}
+
 // NOTE: Don't remove this function. It is needed by the Tegra Framework. 
 static int vc_set_group_hold(struct tegracam_device *tc_dev, bool val) {return 0;}
 
 // NOTE: Don't remove this function. It is needed by the Tegra Framework. 
 static int vc_power_get(struct tegracam_device *tc_dev) {return 0;}
+// Called unconditionally by tegracam_device_unregister(), must not be NULL
+static int vc_power_put(struct tegracam_device *tc_dev) {return 0;}
 
 // NOTE: Don't remove this function. It is needed by the Tegra Framework. 
 // (called by tegracam_device_register)
@@ -577,7 +675,9 @@ static struct camera_common_sensor_ops vc_sensor_ops = {
         .start_streaming = vc_start_streaming,
         .stop_streaming = vc_stop_streaming,
         .power_get = vc_power_get,
+        .power_put = vc_power_put,
         .parse_dt = vc_parse_dt,
+        .ready_to_stream = vc_ready_to_stream, 
 };
 
 int vc_init_frmfmt(struct device *dev, struct vc_cam *cam)
@@ -603,7 +703,7 @@ int vc_init_frmfmt(struct device *dev, struct vc_cam *cam)
         frmfmt->num_framerates = 1;
 
         fps[0] = cam->ctrl.framerate.def;
-        
+
         frmfmt->size.width = cam->ctrl.frame.width;
         frmfmt->size.height = cam->ctrl.frame.height;
         frmfmt->hdr_en = 0;
@@ -688,7 +788,6 @@ static void vc_init_binning(struct device *dev, struct vc_cam *cam)
         vc_notice(dev, "%s(): Init binning modes\n", __FUNCTION__);
 
         for (i = 0; i < MAX_NUM_SENSOR_MODES; i++) {
-                ctrl->dt_binning_modes[i].mode_set = false;
                 snprintf(temp_str, sizeof(temp_str), "%s%d", OF_SENSORMODE_PREFIX, i);
                 node_tmp = of_get_child_by_name(np, temp_str);
                 of_node_put(node_tmp);
@@ -704,6 +803,7 @@ static void vc_init_binning(struct device *dev, struct vc_cam *cam)
                         vc_dbg(dev, "%s(): Unable to read binning_mode from device tree mode%d!\n", __FUNCTION__, i);
                         continue;
                 }
+
                 ctrl->dt_binning_modes[i].mode_set = true;
         }
 }
@@ -714,6 +814,12 @@ void vc_init_tegra_controls(struct tegracam_device *tc_dev)
         struct device *dev = tc_dev->dev;
         struct sensor_mode_properties *mode = tegracam_to_mode(tc_dev, 0);
         struct sensor_control_properties *control;
+
+        struct vc_ctrl *ctrl = &cam->ctrl;
+        struct i2c_client *client_sen = ctrl->client_sen;
+        struct camera_common_data *s_data = NULL;
+        struct tegracam_ctrl_handler *tcc_handler = NULL;
+        int i = 0;
 
         if (mode != NULL) {
                 control = &mode->control_properties;
@@ -740,6 +846,34 @@ void vc_init_tegra_controls(struct tegracam_device *tc_dev)
 
         // NOTE: Set this state to enable controls in tegracam_ctrls.c -> tegracam_set_ctrls
         tc_dev->s_data->power->state = SWITCH_ON;
+
+        s_data = to_camera_common_data(&client_sen->dev);
+        if (NULL == s_data) {
+                vc_err(dev, "%s(): s_data is NULL!\n", __FUNCTION__);
+                return;
+        }
+
+        tcc_handler = s_data->tegracam_ctrl_hdl;
+        if (NULL == tcc_handler) {
+                vc_err(dev, "%s(): tegracam control handler is NULL!\n", __FUNCTION__);
+                return;
+        }
+
+        for (i = 0; i < tcc_handler->numctrls; i++) {
+                struct v4l2_ctrl *ctrl = tcc_handler->ctrls[i];
+                int err = 0;
+                if (NULL == ctrl) {
+                        vc_err(dev, "%s(): v4l2 ctrl is NULL!\n", __FUNCTION__);
+                        continue;
+                }
+                if (TEGRA_CAMERA_CID_TRIGGER_MODE == ctrl->id) {
+                        vc_notice(dev, "%s(): Overwrite control trigger_mode (min: %d, max: %d, default: %d)\n", __FUNCTION__, 0, 8, 0);
+                        err = v4l2_ctrl_modify_range(ctrl, 0, 8, 1, 0);
+                        if (0 > err) {
+                                vc_err(dev, "%s(): Could not overwrite trigger_mode control!\n", __FUNCTION__);
+                        }
+                }
+        }
 }
 
 static const struct regmap_config vc_regmap_config = {
@@ -785,7 +919,11 @@ static struct tegracam_ctrl_ops vc_ctrl_ops = {
 #endif
 };
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 3, 0)
 static int vc_probe(struct i2c_client *client)
+#else
+static int vc_probe(struct i2c_client *client, const struct i2c_device_id *id)
+#endif
 {
         // --------------------------------------------------------------------
         // NOTE: Don't modify this lines of code. It will cause a kernel crash.
@@ -793,33 +931,31 @@ static int vc_probe(struct i2c_client *client)
         struct device *dev = &client->dev;
         struct vc_cam *cam;
         struct tegracam_device *tc_dev;
-#if defined(VC_MIPI_JETSON_NANO) && defined(VC_MIPI_L4T_32_7_4)
-        struct camera_common_data *common_data;
-#endif
+        struct dt_binning_mode *dt_binning_modes = NULL;
         int ret;
 
         vc_notice(dev, "%s(): Probing UNIVERSAL VC MIPI Driver (v%s)\n", __func__, VERSION);
         // --------------------------------------------------------------------
 
-         cam = devm_kzalloc(dev, sizeof(struct vc_cam), GFP_KERNEL);
+        cam = devm_kzalloc(dev, sizeof(struct vc_cam), GFP_KERNEL);
         if (!cam)
                 return -ENOMEM;
 
-        tc_dev = devm_kzalloc(dev, sizeof(struct tegracam_device), GFP_KERNEL);
-        if (!tc_dev)
-                return 0;
-
-#if defined(VC_MIPI_JETSON_NANO) && defined(VC_MIPI_L4T_32_7_4)
-        common_data = devm_kzalloc(&client->dev, sizeof(struct camera_common_data), GFP_KERNEL);
-        if (!common_data) {
+        dt_binning_modes = devm_kzalloc(dev, (MAX_NUM_SENSOR_MODES * sizeof(struct dt_binning_mode)), GFP_KERNEL);
+        if (NULL == dt_binning_modes) {
                 return -ENOMEM;
         }
-#endif
+
+        cam->ctrl.dt_binning_modes = &dt_binning_modes[0];
+
+        tc_dev = devm_kzalloc(dev, sizeof(struct tegracam_device), GFP_KERNEL);
+        if (!tc_dev)
+                return -ENOMEM;
 
         ret = vc_core_init(cam, client);
         if (ret) {
                 vc_err(dev, "%s(): Error in vc_core_init!\n", __func__);
-                return 0;
+                return ret;
         }
         vc_init_io(dev, cam);
         vc_init_frmfmt(dev, cam);
@@ -838,8 +974,7 @@ static int vc_probe(struct i2c_client *client)
         ret = tegracam_device_register(tc_dev);
         if (ret) {
                 vc_err(dev, "%s(): Tegra camera device registration failed\n", __FUNCTION__);
-                // goto free_vc_core;
-                return 0;
+                goto release_core;
         }
 
         // Defined in tegracam_core.c
@@ -854,10 +989,9 @@ static int vc_probe(struct i2c_client *client)
         tc_dev->tcctrl_ops = &vc_ctrl_ops;
         ret = tegracam_v4l2subdev_register(tc_dev, true);
         if (ret) {
-                       vc_err(dev, "%s(): Tegra camera subdev registration failed\n", __FUNCTION__);
-                       // goto unregister_tc_dev;
-                return 0;
-            }
+                vc_err(dev, "%s(): Tegra camera subdev registration failed\n", __FUNCTION__);
+                goto unregister_tc_dev;
+        }
 
         // This functions need tc_dev->s_data to be initialized.
         ret = vc_init_lanes(tc_dev);
@@ -865,21 +999,45 @@ static int vc_probe(struct i2c_client *client)
                 goto unregister_subdev;
 
         vc_init_tegra_controls(tc_dev);
-        
+
         return 0;
 
 unregister_subdev:
         tegracam_v4l2subdev_unregister(tc_dev);
-        return 0;
+unregister_tc_dev:
+        tegracam_device_unregister(tc_dev);
+release_core:
+        vc_core_release(cam);
+        return ret;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
 static void vc_remove(struct i2c_client *client)
+#else
+static int vc_remove(struct i2c_client *client)
+#endif
 {
         struct camera_common_data *s_data = to_camera_common_data(&client->dev);
-        struct tegracam_device *tc_dev = s_data->tegracam_ctrl_hdl->tc_dev;
+        struct tegracam_device *tc_dev;
+        struct vc_cam *cam;
+
+        if (!s_data || !s_data->tegracam_ctrl_hdl)
+                goto out;       /* probe ended without registration (e.g. no camera) */
+
+        tc_dev = s_data->tegracam_ctrl_hdl->tc_dev;
+        cam = tegracam_to_cam(tc_dev);
 
         tegracam_v4l2subdev_unregister(tc_dev);
         tegracam_device_unregister(tc_dev);
+        if (cam)
+                vc_core_release(cam);
+
+out:
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 1, 0)
+        return 0;
+#else
+        return;
+#endif
 }
 
 static const struct i2c_device_id vc_id[] = {
